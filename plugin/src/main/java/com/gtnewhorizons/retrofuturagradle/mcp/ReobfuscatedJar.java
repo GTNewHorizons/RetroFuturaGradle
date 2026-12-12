@@ -123,7 +123,7 @@ public abstract class ReobfuscatedJar extends Jar {
             final Set<File> cpFiles = getReferenceClasspath().getFiles();
             // Left open, this keeps the classpath jars locked on Windows for as long as the Gradle daemon runs
             try (net.md_5.specialsource.Jar inputJar = net.md_5.specialsource.Jar.init(tmpObfedJar);
-                    URLClassLoader classpath = new URLClassLoader(Utilities.filesToURLArray(cpFiles))) {
+                    URLClassLoader classpath = new UncachedClassLoader(Utilities.filesToURLArray(cpFiles))) {
                 JointProvider inheritanceProviders = new JointProvider();
                 inheritanceProviders.add(new JarProvider(inputJar));
                 if (!cpFiles.isEmpty()) {
