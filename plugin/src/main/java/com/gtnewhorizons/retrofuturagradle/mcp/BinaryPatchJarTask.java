@@ -181,7 +181,7 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
                 ByteArrayOutputStream jarBytes = new ByteArrayOutputStream();
                 JarOutputStream jarOut = new JarOutputStream(jarBytes);) {
             Pack200.newUnpacker().unpack(decompressed, jarOut);
-            jarOut.flush();
+            jarOut.finish();
             patchesJarBytes = jarBytes.toByteArray();
         }
 
