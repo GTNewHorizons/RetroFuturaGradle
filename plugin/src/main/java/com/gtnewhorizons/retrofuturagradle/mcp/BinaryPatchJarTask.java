@@ -100,7 +100,7 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
                     e.setTime(newEntry.getTime());
                     out.putNextEntry(newEntry);
 
-                    final byte[] data = IOUtils.toByteArray(inZip.getInputStream(e));
+                    byte[] data = IOUtils.toByteArray(inZip.getInputStream(e));
                     ClassPatch patch = patches.get(e.getName().replace('\\', '/'));
 
                     if (patch != null) {
@@ -115,7 +115,7 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
                                             patch.inputChecksum,
                                             hash));
                         }
-                        patcher.patch(data, patch.patch);
+                        data = patcher.patch(data, patch.patch);
                     }
                     out.write(data);
                     out.closeEntry();
@@ -181,7 +181,7 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
                 ByteArrayOutputStream jarBytes = new ByteArrayOutputStream();
                 JarOutputStream jarOut = new JarOutputStream(jarBytes);) {
             Pack200.newUnpacker().unpack(decompressed, jarOut);
-            jarOut.flush();
+            jarOut.finish();
             patchesJarBytes = jarBytes.toByteArray();
         }
 
