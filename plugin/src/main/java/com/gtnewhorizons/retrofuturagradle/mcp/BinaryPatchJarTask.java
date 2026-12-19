@@ -31,7 +31,9 @@ import org.gradle.api.file.ArchiveOperations;
 import org.gradle.api.file.ConfigurableFileTree;
 import org.gradle.api.file.FileTree;
 import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.CacheableTask;
+import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.PathSensitive;
@@ -47,12 +49,21 @@ import com.gtnewhorizons.retrofuturagradle.util.MessageDigestConsumer;
 import lzma.sdk.lzma.Decoder;
 import lzma.streams.LzmaInputStream;
 
+/**
+ * Applies one side's binary patches from a Forge universal jar to that side's vanilla jar, as Forge does at runtime.
+ * The patches carry checksums of the unmodified vanilla classes, so they must be applied before the sides are merged.
+ */
 @CacheableTask
 public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTransformTask {
 
+    /** The jar containing {@code binpatches.pack.lzma}, i.e. the Forge universal jar. */
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
-    public abstract RegularFileProperty getPatchesLzma();
+    public abstract RegularFileProperty getPatchesJar();
+
+    /** The patch set to apply: {@code client} or {@code server}. */
+    @Input
+    public abstract Property<String> getSide();
 
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
@@ -67,13 +78,14 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
 
     @Override
     public MessageDigestConsumer hashInputs() {
-        return HashUtils.addPropertyToHash(getPatchesLzma()).andThen(HashUtils.addPropertyToHash(getExtraClassesJar()))
+        return HashUtils.addPropertyToHash(getPatchesJar()).andThen(HashUtils.addPropertyToHash(getSide()))
+                .andThen(HashUtils.addPropertyToHash(getExtraClassesJar()))
                 .andThen(HashUtils.addPropertyToHash(getExtraResourcesTree()));
     }
 
     @TaskAction
     public void patchJar() throws IOException {
-        final Map<String, ClassPatch> patches = loadPatches(getPatchesLzma().get().getAsFile());
+        final Map<String, ClassPatch> patches = loadPatches(getPatchesJar().get().getAsFile(), getSide().get());
         final GDiffPatcher patcher = new GDiffPatcher();
 
         final File inputJar = getInputJar().get().getAsFile();
@@ -122,6 +134,22 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
                 }
                 processed.add(e.getName());
             }
+            // Classes added by patches that don't exist in vanilla
+            for (Map.Entry<String, ClassPatch> entry : patches.entrySet()) {
+                final String name = entry.getKey();
+                final ClassPatch patch = entry.getValue();
+                if (processed.contains(name)) {
+                    continue;
+                }
+                if (patch.existsAtTarget) {
+                    throw new RuntimeException(
+                            String.format("Patch %s targets class %s, which isn't in the input jar", patch.name, name));
+                }
+                out.putNextEntry(new ZipEntry(name));
+                out.write(patcher.patch(new byte[0], patch.patch));
+                out.closeEntry();
+                processed.add(name);
+            }
             // Copy extra classes
             {
                 final FileTree tree = getArchiveOperations().zipTree(getExtraClassesJar().getAsFile().get());
@@ -130,7 +158,7 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
                         return;
                     }
                     final String name = fvd.getRelativePath().toString().replace('\\', '/');
-                    if (processed.contains(name)) {
+                    if (!name.endsWith(".class") || processed.contains(name)) {
                         return;
                     }
                     ZipEntry newEntry = new ZipEntry(name);
@@ -169,13 +197,19 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
         }
     }
 
-    private static Map<String, ClassPatch> loadPatches(File patchesLzmaFile) throws IOException {
+    private static Map<String, ClassPatch> loadPatches(File patchesJar, String side) throws IOException {
         final byte[] patchesJarBytes;
         final byte[] decompressedPatchesLzma;
-        try (LzmaInputStream decompressed = new LzmaInputStream(
-                FileUtils.openInputStream(patchesLzmaFile),
-                new Decoder())) {
-            decompressedPatchesLzma = IOUtils.toByteArray(decompressed);
+        try (ZipFile patchesZip = new ZipFile(patchesJar)) {
+            final ZipEntry lzmaEntry = patchesZip.getEntry("binpatches.pack.lzma");
+            if (lzmaEntry == null) {
+                throw new IOException("No binpatches.pack.lzma in " + patchesJar);
+            }
+            try (LzmaInputStream decompressed = new LzmaInputStream(
+                    patchesZip.getInputStream(lzmaEntry),
+                    new Decoder())) {
+                decompressedPatchesLzma = IOUtils.toByteArray(decompressed);
+            }
         }
         try (ByteArrayInputStream decompressed = new ByteArrayInputStream(decompressedPatchesLzma);
                 ByteArrayOutputStream jarBytes = new ByteArrayOutputStream();
@@ -185,7 +219,7 @@ public abstract class BinaryPatchJarTask extends DefaultTask implements IJarTran
             patchesJarBytes = jarBytes.toByteArray();
         }
 
-        final Pattern patchNamePattern = Pattern.compile("binpatch/merged/.*.binpatch");
+        final Pattern patchNamePattern = Pattern.compile("binpatch/" + Pattern.quote(side) + "/.*\\.binpatch");
         final ImmutableMap.Builder<String, ClassPatch> mapBuilder = new ImmutableMap.Builder<>();
         try (JarInputStream jis = new JarInputStream(new ByteArrayInputStream(patchesJarBytes))) {
             JarEntry entry;
