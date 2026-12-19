@@ -90,7 +90,7 @@ public class ReobfExceptor {
         for (File f : csvs) {
             if (f == null) continue;
 
-            Files.asCharSource(f, StandardCharsets.UTF_8).lines().forEach(line -> {
+            Files.asCharSource(f, StandardCharsets.UTF_8).forEachLine(line -> {
                 String[] s = line.split(",");
                 csvData.put(s[0], s[1]);
             });
@@ -139,7 +139,7 @@ public class ReobfExceptor {
     private Map<String, String> createClassMap(Map<String, String> markerMap, final List<String> interfaces)
             throws IOException {
         Map<String, String> excMap = new HashMap<>();
-        Files.asCharSource(excConfig, Charset.defaultCharset()).lines().forEach(line -> {
+        Files.asCharSource(excConfig, Charset.defaultCharset()).forEachLine(line -> {
             if (line.contains(".") || !line.contains("=") || line.startsWith("#")) return;
 
             String[] s = line.split("=");

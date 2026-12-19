@@ -52,8 +52,8 @@ final class CachingJarRemapper extends JarRemapper {
     }
 
     /**
-     * The same as {@link JarRemapper#remapJar(Jar, File)} with buffered output. SpecialSource has this on master, this
-     * can go once a release with it (1.11.7 ?) is out.
+     * The same as {@link JarRemapper#remapJar(Jar, File)} with buffered output and {@link MemberRepo}. Keep it when a
+     * SpecialSource release (1.11.7 ?) buffers the output too: its remapJar still uses a JarRepo.
      */
     @Override
     public void remapJar(Jar jar, File target) throws IOException {
