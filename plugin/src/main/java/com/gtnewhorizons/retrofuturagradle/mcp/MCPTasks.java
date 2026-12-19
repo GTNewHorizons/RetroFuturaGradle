@@ -791,8 +791,7 @@ public class MCPTasks extends SharedMCPTasks<MinecraftExtension> {
                     task.getExceptorCfg().set(taskGenerateForgeSrgMappings.flatMap(GenSrgMappingsTask::getSrgExc));
                     task.getInputJar().set(taskInstallBinaryPatchedVersion.flatMap(IJarOutputTask::getOutputJar));
                     task.getOutputJar().set(srgBinaryPatchedMcLocation);
-                    task.getFieldCsv().set(taskGenerateForgeSrgMappings.flatMap(GenSrgMappingsTask::getFieldsCsv));
-                    task.getMethodCsv().set(taskGenerateForgeSrgMappings.flatMap(GenSrgMappingsTask::getMethodsCsv));
+                    // No fields or methods CSV - passing them in causes ATs to not successfully apply
                     task.getIsApplyingMarkers().set(true);
                     // Configured in afterEvaluate()
                     task.getAccessTransformerFiles().setFrom(preDecompATs, deobfuscationATs, extractedDependencyATs);
