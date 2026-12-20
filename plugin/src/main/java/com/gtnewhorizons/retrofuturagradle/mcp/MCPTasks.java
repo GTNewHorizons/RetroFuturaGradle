@@ -772,11 +772,16 @@ public class MCPTasks extends SharedMCPTasks<MinecraftExtension> {
 
         // The universal jar's per-side patches are applied to the unmodified vanilla jars, as Forge does at runtime.
         // userdev's devbinpatches can't be used: their checksums don't match the jar produced by mergeVanillaSidedJars.
-        final Provider<RegularFile> forgeUniversalJar = layout.file(
-                forgeUniversalConfiguration.getElements().map(
-                        files -> files.stream().map(FileSystemLocation::getAsFile)
-                                .filter(f -> f.getName().endsWith("-universal.jar")).findFirst()
-                                .orElseThrow(() -> new IllegalStateException("No Forge universal jar resolved"))));
+        final Provider<File> forgeUniversalJarFile = forgeUniversalConfiguration.getElements().map(files -> {
+            for (final FileSystemLocation location : files) {
+                final File file = location.getAsFile();
+                if (file.getName().endsWith("-universal.jar")) {
+                    return file;
+                }
+            }
+            throw new IllegalStateException("No Forge universal jar resolved");
+        });
+        final Provider<RegularFile> forgeUniversalJar = layout.file(forgeUniversalJarFile);
         taskBinaryPatchClientJar = registerBinaryPatchSideTask(
                 project,
                 "binaryPatchClientJar",
