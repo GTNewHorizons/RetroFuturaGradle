@@ -45,6 +45,7 @@ import org.gradle.api.component.SoftwareComponent;
 import org.gradle.api.file.ArchiveOperations;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.FileCollection;
+import org.gradle.api.file.FileSystemLocation;
 import org.gradle.api.file.FileSystemOperations;
 import org.gradle.api.file.ProjectLayout;
 import org.gradle.api.file.RegularFile;
@@ -125,8 +126,10 @@ public class MCPTasks extends SharedMCPTasks<MinecraftExtension> {
     private final TaskProvider<RunMinecraftTask> taskRunClient;
     private final TaskProvider<RunMinecraftTask> taskRunServer;
 
+    private final TaskProvider<BinaryPatchJarTask> taskBinaryPatchClientJar;
+    private final TaskProvider<BinaryPatchJarTask> taskBinaryPatchServerJar;
     private final File binaryPatchedMcLocation;
-    private final TaskProvider<BinaryPatchJarTask> taskInstallBinaryPatchedVersion;
+    private final TaskProvider<MergeSidedJarsTask> taskInstallBinaryPatchedVersion;
     private final File srgBinaryPatchedMcLocation;
     private final TaskProvider<DeobfuscateTask> taskSrgifyBinaryPatchedVersion;
     private final TaskProvider<RunMinecraftTask> taskRunObfClient;
@@ -767,17 +770,48 @@ public class MCPTasks extends SharedMCPTasks<MinecraftExtension> {
             }
         }
 
+        // The universal jar's per-side patches are applied to the unmodified vanilla jars, as Forge does at runtime.
+        // userdev's devbinpatches can't be used: their checksums don't match the jar produced by mergeVanillaSidedJars.
+        final Provider<File> forgeUniversalJarFile = forgeUniversalConfiguration.getElements().map(files -> {
+            for (final FileSystemLocation location : files) {
+                final File file = location.getAsFile();
+                if (file.getName().endsWith("-universal.jar")) {
+                    return file;
+                }
+            }
+            throw new IllegalStateException("No Forge universal jar resolved");
+        });
+        final Provider<RegularFile> forgeUniversalJar = layout.file(forgeUniversalJarFile);
+        taskBinaryPatchClientJar = registerBinaryPatchSideTask(
+                project,
+                "binaryPatchClientJar",
+                "client",
+                mcTasks.getVanillaClientLocation(),
+                forgeUniversalJar,
+                FileUtils.getFile(buildDir, RFG_DIR, "binpatched_client.jar"));
+        taskBinaryPatchServerJar = registerBinaryPatchSideTask(
+                project,
+                "binaryPatchServerJar",
+                "server",
+                mcTasks.getVanillaServerLocation(),
+                forgeUniversalJar,
+                FileUtils.getFile(buildDir, RFG_DIR, "binpatched_server.jar"));
+
         binaryPatchedMcLocation = FileUtils.getFile(buildDir, RFG_DIR, "binpatchedmc.jar");
         taskInstallBinaryPatchedVersion = project.getTasks()
-                .register("installBinaryPatchedVersion", BinaryPatchJarTask.class, task -> {
+                .register("installBinaryPatchedVersion", MergeSidedJarsTask.class, task -> {
                     task.setGroup(TASK_GROUP_INTERNAL);
-                    task.dependsOn(taskMergeVanillaSidedJars);
+                    task.dependsOn(taskBinaryPatchClientJar, taskBinaryPatchServerJar);
                     task.setDescription("currently unused");
-                    task.getInputJar().set(taskMergeVanillaSidedJars.flatMap(IJarOutputTask::getOutputJar));
+                    task.getClientJar().set(taskBinaryPatchClientJar.flatMap(IJarOutputTask::getOutputJar));
+                    task.getServerJar().set(taskBinaryPatchServerJar.flatMap(IJarOutputTask::getOutputJar));
                     task.getOutputJar().set(binaryPatchedMcLocation);
-                    task.getPatchesLzma().set(userdevFile("devbinpatches.pack.lzma"));
-                    task.getExtraClassesJar().set(userdevFile("binaries.jar"));
-                    task.getExtraResourcesTree().from(userdevDir("src/main/resources"));
+                    task.getMergeConfigFile().set(
+                            mcExt.getMinorMcVersion()
+                                    .flatMap(ver -> (ver <= 8) ? userdevFile("conf/mcp_merge.cfg") : null));
+                    task.getMergeConfig()
+                            .set(mcExt.getMinorMcVersion().map(ver -> (ver <= 8) ? null : Constants.FG23_MERGE_CONFIG));
+                    task.getMcVersion().set(mcExt.getMcVersion());
                 });
 
         srgBinaryPatchedMcLocation = FileUtils.getFile(buildDir, RFG_DIR, "srg_binpatchedmc.jar");
@@ -891,6 +925,22 @@ public class MCPTasks extends SharedMCPTasks<MinecraftExtension> {
         task.setSourceCompatibility(JavaVersion.VERSION_1_8.toString());
         task.setTargetCompatibility(JavaVersion.VERSION_1_8.toString());
         task.getJavaCompiler().set(mcExt.getToolchainCompiler(project));
+    }
+
+    private TaskProvider<BinaryPatchJarTask> registerBinaryPatchSideTask(Project project, String name, String side,
+            Provider<RegularFile> vanillaJar, Provider<RegularFile> forgeUniversalJar, File outputJar) {
+        return project.getTasks().register(name, BinaryPatchJarTask.class, task -> {
+            task.setGroup(TASK_GROUP_INTERNAL);
+            task.dependsOn(mcTasks.getTaskDownloadVanillaJars());
+            task.setDescription("currently unused");
+            task.getInputJar().set(vanillaJar);
+            task.getOutputJar().set(outputJar);
+            task.getSide().set(side);
+            task.getPatchesJar().set(forgeUniversalJar);
+            // In 1.7.10 the universal jar's classes reference Minecraft by notch names, so they get remapped with it
+            task.getExtraClassesJar().set(forgeUniversalJar);
+            task.getExtraResourcesTree().from(userdevDir("src/main/resources"));
+        });
     }
 
     private void afterEvaluate(Project project) {
@@ -1154,7 +1204,15 @@ public class MCPTasks extends SharedMCPTasks<MinecraftExtension> {
         return taskRunServer;
     }
 
-    public TaskProvider<BinaryPatchJarTask> getTaskInstallBinaryPatchedVersion() {
+    public TaskProvider<BinaryPatchJarTask> getTaskBinaryPatchClientJar() {
+        return taskBinaryPatchClientJar;
+    }
+
+    public TaskProvider<BinaryPatchJarTask> getTaskBinaryPatchServerJar() {
+        return taskBinaryPatchServerJar;
+    }
+
+    public TaskProvider<MergeSidedJarsTask> getTaskInstallBinaryPatchedVersion() {
         return taskInstallBinaryPatchedVersion;
     }
 
